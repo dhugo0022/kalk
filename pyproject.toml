@@ -1,0 +1,11 @@
+[project]
+name = "kalkulator"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "dhugo0022", email = "alirocha20111@gmail.com" }]
+dependencies = [
+    "sympy>=1.14.0",
+    "wxpython>=4.2.3",
+]
