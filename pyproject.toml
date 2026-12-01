@@ -1,11 +1,21 @@
 [project]
-name = "kalkulator"
-version = "0.1.0"
-description = "Add your description here"
+name = "kalk"
+version = "0.0.1"
+description = "A keyboard-friendly scientific calculator"
 readme = "README.md"
 requires-python = ">=3.12"
-authors = [{ name = "dhugo0022", email = "alirocha20111@gmail.com" }]
+authors = [{ name = "Alisson L. R. Jesus", email = "alirocha20111@gmail.com" }]
 dependencies = [
+    "immutabledict>=4.3.1",
+    "pyside6>=6.12.0",
     "sympy>=1.14.0",
     "wxpython>=4.2.3",
 ]
+
+[dependency-groups]
+dev = ["poethepoet>=0.48.0"]
+
+[tool.poe.tasks]
+main = "uv run src/main.py"
+main-qrc = "uv run src/main.py --use-qrc"
+generate-qrc-resources = "uv run pyside6-rcc src/assets/resources.qrc -o src/resources_rc.py"
