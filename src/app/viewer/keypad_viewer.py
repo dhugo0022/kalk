@@ -10,7 +10,7 @@ class KeypadViewer(QFrame):
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setStyleSheet("background-color: red;")
-
+        
     def keyPressEvent(self, event):
         key = event.key()
         return super().keyPressEvent(event)

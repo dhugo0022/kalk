@@ -1,11 +1,13 @@
 import enum
 from typing import Dict, ClassVar
 from abc import ABC, ABCMeta, abstractmethod
-from typing import overload, Self
-
+from typing import Self, cast
 from immutabledict import immutabledict
+
+from shiboken6.Shiboken import Object
+
 from PySide6.QtWidgets import (
-    QGraphicsScene, QGraphicsWidget, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem, QGraphicsLinearLayout , QGraphicsGridLayout, QSizePolicy, QGraphicsSceneMouseEvent, QGraphicsAnchorLayout
+    QGraphicsScene, QGraphicsWidget, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem, QGraphicsLinearLayout , QGraphicsGridLayout, QSizePolicy, QGraphicsSceneMouseEvent, QGraphicsAnchorLayout, QGraphicsLayout
 )
 from PySide6.QtGui import (
     QKeySequence, QGuiApplication, QPainter, QBrush, QPen, QKeyEvent, QFontMetricsF
@@ -69,7 +71,7 @@ class ExpressionTrigger():
         self.keys = keys
         self.modifiers = modifiers
 
-class QABCMeta(type(QGraphicsWidget), ABCMeta):
+class QABCMeta(ABCMeta, type(QGraphicsWidget)):
     """
     Class used to bridge the gap and avoid conflict between Shiboken's metadata 
     generation and Python's when using abstract.
@@ -178,7 +180,7 @@ class StaticExpressionUnit(SpacedExpressionUnit):
         self.font_size = font_size
         super().__init__(margins=margins, parent=parent)
     
-    def create_contained_expression(self, parent_widget) -> ExpressionUnit:
+    def create_contained_expression(self, parent_widget) -> QGraphicsWidget:
         self._container = QGraphicsWidget(parent=parent_widget)
         
         """
@@ -205,10 +207,10 @@ class StaticExpressionUnit(SpacedExpressionUnit):
         self._container.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         return self._container
 
+    # TODO: symbol based math output
     def generate_math_output(self) -> str:
-        pass
-
-
+        return ""
+        
 class GroupSlotType(enum.Enum):
     INPUT = enum.auto()
     STRUCTURE = enum.auto()
@@ -237,7 +239,7 @@ class ExpressionGroupSlot():
 
 class ExpressionGroup[T: ExpressionGroupSlot](SpacedExpressionUnit, ABC):
     def __init__(self, 
-        slots: list[T],
+        slots: tuple[T, ...],
         margins: QMarginsF = QMarginsF(0, 0, 0, 0),
         parent = None
     ):
@@ -277,7 +279,6 @@ class ExpressionGroup[T: ExpressionGroupSlot](SpacedExpressionUnit, ABC):
     def slot(self, name: str) -> T | None:
         return self.slot_map.get(name)
     
-    @overload
     def is_slot_visible(self, slot: T) -> bool:
         if slot is None:
             raise ValueError(f"This expression doesn't have the slot whose visibility you're trying to check: {slot}.")
@@ -285,13 +286,8 @@ class ExpressionGroup[T: ExpressionGroupSlot](SpacedExpressionUnit, ABC):
         slot_visible = self._slot_visible_map.get(slot)
         if slot_visible is None:
             raise ValueError(f"The visiblity of the slot: {slot}. Must not be None.")
-
+        
         return slot_visible
-
-    @overload
-    def is_slot_visible(self, name: str) -> bool:
-        slot = self.slot(name)
-        return self.is_slot_visible(slot)
 
     def spawn_slot(self, name: str):
         slot = self.slot_map.get(name)
@@ -299,7 +295,7 @@ class ExpressionGroup[T: ExpressionGroupSlot](SpacedExpressionUnit, ABC):
         if slot is None:
             raise ValueError(f"This expression doesn't have the slot you trying to destroy: {slot}.")
         
-        if self.is_slot_visible():
+        if self.is_slot_visible(slot):
             return
         
         self.add_group_item(slot)
@@ -313,10 +309,10 @@ class ExpressionGroup[T: ExpressionGroupSlot](SpacedExpressionUnit, ABC):
         if slot is None:
             raise ValueError(f"This expression doesn't have the slot you trying to destroy: {slot}.")
         
-        if slot.slot_nature == GroupSlotNature.ALWAYS_ACTIVE:
+        if slot.nature == GroupSlotNature.ALWAYS_ACTIVE:
             raise ValueError(f"You shouldn't be trying to destroy an always active slot: {slot}.")
         
-        if not self.is_slot_visible():
+        if not self.is_slot_visible(slot):
             return
 
         self.remove_group_item(slot)
@@ -352,7 +348,7 @@ class ExpressionGrid(ExpressionGroup[ExpressionGridSlot]):
     used to represent it, otherwise a ExpressionContainer will be used.
     """
     def __init__(self, 
-        slots: list[ExpressionGridSlot],
+        slots: tuple[ExpressionGridSlot, ...],
         margins: QMarginsF = QMarginsF(0, 0, 0, 0),
         parent = None
     ):
@@ -384,7 +380,10 @@ class ExpressionGrid(ExpressionGroup[ExpressionGridSlot]):
             if not slot.spawn_visible:
                 continue
 
-            item = self._grid.itemAt(slot.row, slot.column)         
+            item = self._grid.itemAt(slot.row, slot.column)
+            if item is None:
+                raise ValueError(f"The (row, column) accessed slot ({slot.name}) is None.")
+                
             self._grid.setAlignment(item, slot.alignment)
             
         self.fix_column_stretch_factor()
@@ -402,17 +401,22 @@ class ExpressionGrid(ExpressionGroup[ExpressionGridSlot]):
             self._grid.setColumnStretchFactor(column, 0)
         
     def add_group_item(self, slot: ExpressionGridSlot):
-        expression_item = self._create_expression_item(slot)
+        expression_item = self.create_slot_item(slot)
+        
         self._grid.addItem(expression_item, slot.row, slot.column)
         self.fix_column_stretch_factor()
 
         self._slot_visible_map[slot] = True
 
     def remove_group_item(self, slot: ExpressionGridSlot):
-        expressio_item: QGraphicsWidget = self._grid.itemAt(slot.row, slot.column)
-        self._grid.removeItem(expressio_item)
-        expressio_item.deleteLater()
-
+        expression_item = self._grid.itemAt(slot.row, slot.column)
+        
+        if expression_item is None:
+            return
+        
+        self._grid.removeItem(expression_item)
+        cast(QGraphicsWidget, expression_item).deleteLater()
+        
         self._slot_visible_map[slot] = False
   
     def slot_at(self, row: int, column: int) -> ExpressionGridSlot | None:
@@ -441,18 +445,14 @@ class ExpressionGrid(ExpressionGroup[ExpressionGridSlot]):
             return self._grid.itemAt(target_slot.row, target_slot.column)
         return None
 
-
 class AnchorType(enum.Enum):
     ITEM = enum.auto()
     LAYOUT = enum.auto()
 
 class AnchorTarget():
-    def __init__(self, type: AnchorType, name: str | None):
+    def __init__(self, type: AnchorType, name: str = "layout"):
         self.type = type
         self.name = name
-
-    def pretty_name(self) -> str:
-        return self.name if self.type == AnchorType.ITEM else "layout"
 
     def is_layout(self) -> bool:
         return self.type == AnchorType.LAYOUT
@@ -463,7 +463,7 @@ class AnchorTarget():
 
     @classmethod
     def as_layout(cls) -> Self:
-        return cls(AnchorType.LAYOUT, None)
+        return cls(AnchorType.LAYOUT)
     
 class ExpressionAnchorRule():
     """
@@ -475,21 +475,15 @@ class ExpressionAnchorRule():
     def __init__(self,
         first_target: AnchorTarget,
         second_target: AnchorTarget,
-        first_edge: Qt.AnchorPoint = None,
-        second_edge: Qt.AnchorPoint = None,
-        common_edges: tuple[Qt.AnchorPoint] = None
+        first_edge: Qt.AnchorPoint | None = None,
+        second_edge: Qt.AnchorPoint | None = None,
+        common_edges: tuple[Qt.AnchorPoint, ...] | None = None
     ):
         self.first_target = first_target
         self.second_target = second_target
         self.first_edge = first_edge
         self.second_edge = second_edge
         self.common_edges = common_edges
-
-    def has_specific_edges(self) -> bool:
-        return self.first_edge is not None and self.second_edge is not None
-
-    def has_common_edges(self) -> bool:
-        return self.common_edges is not None
 
     @classmethod
     def as_specific(
@@ -522,8 +516,8 @@ class ExpressionAnchor(ExpressionGroup[ExpressionGroupSlot]):
     """
 
     def __init__(self, 
-        slots: list[ExpressionGroupSlot],
-        rules: list[ExpressionAnchorRule],
+        slots: tuple[ExpressionGroupSlot, ...],
+        rules: tuple[ExpressionAnchorRule, ...],
         margins: QMarginsF = QMarginsF(0, 0, 0, 0),
         parent = None
     ):
@@ -542,7 +536,7 @@ class ExpressionAnchor(ExpressionGroup[ExpressionGroupSlot]):
         if hasattr(self, "_container") and self._container is not None:
             self._container.hide()
             # Destroys the QGraphicsAnchorLayout C++ object and the way of acessing the danling pointers
-            self._container.setLayout(None)
+            self._container.setLayout(cast(QGraphicsLayout, None)) # Type-cast to avoid pyrefly's wrong accusation
 
         return super().deleteLater()
 
@@ -576,6 +570,9 @@ class ExpressionAnchor(ExpressionGroup[ExpressionGroupSlot]):
             
             if target.name not in self._anchor_items:
                 slot = self.slot(target.name)
+                if slot is None:
+                    raise ValueError("The target slot you're trying to anchor doesn't exist.")
+                    
                 self._anchor_items[target.name] = self.create_slot_item(slot, parent=self._container)    
             
             return self._anchor_items[target.name]
@@ -584,21 +581,21 @@ class ExpressionAnchor(ExpressionGroup[ExpressionGroupSlot]):
             first_target_item = resolve_target(rule.first_target)
             second_target_item = resolve_target(rule.second_target)
 
-            if rule.has_common_edges():
+            if rule.common_edges is not None:
                 for common_edge in rule.common_edges:
                     self._anchor.addAnchor(first_target_item, common_edge, second_target_item, common_edge)
             else:
-                if not rule.has_specific_edges():
-                    raise ValueError(f"An rule containing target {rule.first_target.pretty_name()} and target {rule.second_target.pretty_name()} doesn't any edges.")
-
+                if rule.first_edge is None or rule.second_edge is None:
+                    raise ValueError(f"An rule containing target {rule.first_target.name} and target {rule.second_target.name} doesn't any edges.")
+                
                 self._anchor.addAnchor(first_target_item, rule.first_edge, second_target_item, rule.second_edge)
 
         return self._container
     
-    def remove_group_item(self, slot: ExpressionGridSlot):
+    def remove_group_item(self, slot: ExpressionGroupSlot):
         pass
 
-    def add_group_item(self, slot: ExpressionGridSlot):
+    def add_group_item(self, slot: ExpressionGroupSlot):
         pass
 
 
@@ -762,6 +759,9 @@ class ExpressionContainer(QGraphicsWidget):
     def _move_caret_to(self, index: int, current_caret_index: int = -1):
         if current_caret_index != -1:
             old_caret_item = self._eq_layout.itemAt(current_caret_index)
+            if old_caret_item is None:
+                raise ValueError(f"When trying to move the caret, the old caret item accessed by index was wrongfully None.")
+            
             self._eq_layout.removeItem(old_caret_item)
             self._eq_layout.insertItem(index, old_caret_item)
             self._eq_layout.setAlignment(old_caret_item, Qt.AlignmentFlag.AlignVCenter)
@@ -777,13 +777,20 @@ class ExpressionContainer(QGraphicsWidget):
         self._last_caret_index = index
     
     def _destroy_caret(self, old_caret_index):
-        caret: Caret = self._eq_layout.itemAt(old_caret_index)
-        caret.stop_blinking()
-        self._eq_layout.removeItem(caret)
-        caret.deleteLater()
+        caret = self._eq_layout.itemAt(old_caret_index)
+        if caret is None:
+            return
+
+        if isinstance(caret, Caret):
+            caret.stop_blinking()
+            self._eq_layout.removeItem(caret)
+            caret.deleteLater()
     
     # Takes care of caret inserting by mouse click
-    def sceneEventFilter(self, watched: QGraphicsWidget, event):
+    def sceneEventFilter(self, watched, event):
+        if not isinstance(watched, QGraphicsWidget):
+            return super().sceneEventFilter(watched, event)
+        
         if isinstance(event, QGraphicsSceneMouseEvent) and not isinstance(watched, Caret):
             """
             We process the caret logic in here because we have the most accuracy on the mouse coordinates.
@@ -841,14 +848,17 @@ class ExpressionContainer(QGraphicsWidget):
 
         self._update_last_caret_index()
 
-    def keyPressEvent(self, event: QKeyEvent):
-        if event.type() != QEvent.Type.KeyPress:
-            return super().keyPressEvent(event)
-        
-        key_code: Qt.Key = event.key()
+    def keyPressEvent(self, event) -> None:
+        if not isinstance(event, QKeyEvent):
+            return
+
+        if not event.type() == QEvent.Type.KeyPress:
+            return
+            
+        key_code = event.key()
         # Mapped key, converted from key_code to str. Should be used for conditionals
         mapped_key = QKeySequence(key_code).toString()
-
+        
         # Should be used for differentiation between upper and lower cased letters
         key_text = event.text()
 
@@ -859,54 +869,54 @@ class ExpressionContainer(QGraphicsWidget):
         if Qt.KeyboardModifier.AltModifier == modifiers and key_code == Qt.Key.Key_S:
             summation = SummationExpression(self)
             self._add_item(summation)
-            return True
+            return
     
         if Qt.KeyboardModifier.AltModifier == modifiers and key_code == Qt.Key.Key_P:
             summation = ProductExpression(self)
             self._add_item(summation)
-            return True
+            return
         
         # Then check only key without modifiers
         if key_code in QT_NUMBER_KEYS:
             number = NumberExpression(mapped_key)
             self._add_item(number)
-            return True
+            return
         
         if key_code in QT_LETTER_KEYS:
             variable = VariableExpression(key_text)
             self._add_item(variable)
-            return True
+            return
 
         if key_code in QT_BASIC_ARITHMETIC_KEYS:
             variable = BasicArithmeticExpression(key_text)
             self._add_item(variable)
-            return True
+            return
 
         if key_code in QT_PUNCTUATIONS_KEYS:
             variable = DecimalSeparatorExpression(key_text)
             self._add_item(variable)
-            return True
+            return
 
         if key_code == Qt.Key.Key_Slash:
             fraction = FractionExpression()
             self._add_item(fraction)
-            return True
+            return
 
         if key_code == Qt.Key.Key_Backspace:
             current_caret_index = self._find_current_caret_index()
 
             if current_caret_index > 0:
                 remove_index = current_caret_index - 1
-                item_to_remove: QGraphicsWidget = self._eq_layout.itemAt(remove_index)
-
+                item_to_remove = self._eq_layout.itemAt(remove_index)
+                
                 # First we have to move the caret when the index is still available, then we delete the item
                 self._move_caret_to(remove_index, current_caret_index=current_caret_index)
+                
+                self._eq_layout.removeItem(cast(QGraphicsWidget, item_to_remove))
 
-                self._eq_layout.removeItem(item_to_remove)
+                cast(QGraphicsWidget, item_to_remove).deleteLater()
 
-                item_to_remove.deleteLater()
-
-            return True
+            return
             
         # Navigations with key
         if key_code == Qt.Key.Key_Left:
@@ -932,6 +942,10 @@ class DecimalSeparatorExpression(StaticExpressionUnit):
             parent=parent
         )
 
+    def generate_math_output(self) -> str:
+        return ""
+
+
 @register_expression(Expression.ADDITION, Expression.SUBTRACTION, Expression.MULTIPLICATION, Expression.DIVISION)
 class BasicArithmeticExpression(StaticExpressionUnit):
 
@@ -943,6 +957,9 @@ class BasicArithmeticExpression(StaticExpressionUnit):
             margins=DEFAULT_ARITHMETIC_OPERATOR_MARGINS,
             parent=parent
         )
+
+    def generate_math_output(self) -> str:
+        return ""
 
 @register_expression(Expression.NUMBER)
 class NumberExpression(ExpressionGrid):
@@ -976,7 +993,7 @@ class NumberExpression(ExpressionGrid):
         )
 
     def generate_math_output(self) -> str:
-           pass
+        return ""
 
 @register_expression(Expression.VARIABLE)
 class VariableExpression(ExpressionGrid):
@@ -1009,7 +1026,7 @@ class VariableExpression(ExpressionGrid):
         )
     
     def generate_math_output(self) -> str:
-        pass
+        return ""
 
 @register_expression(Expression.FRACTION)
 class FractionExpression(ExpressionAnchor):
@@ -1070,7 +1087,7 @@ class FractionExpression(ExpressionAnchor):
         )
 
     def generate_math_output(self) -> str:
-        pass
+        return ""
 
 @register_expression(Expression.SUMMATION)
 class SummationExpression(ExpressionAnchor):
@@ -1141,7 +1158,7 @@ class SummationExpression(ExpressionAnchor):
         )
     
     def generate_math_output(self) -> str:
-        pass
+        return ""
 
 @register_expression(Expression.PRODUCT)
 class ProductExpression(ExpressionAnchor):
@@ -1211,7 +1228,7 @@ class ProductExpression(ExpressionAnchor):
         )
     
     def generate_math_output(self) -> str:
-        pass
+        return ""
 
 class EquationScene(QGraphicsScene):
     def __init__(self, parent):
@@ -1262,6 +1279,6 @@ class EquationView(QGraphicsView):
     out of the root expression container.
     """
     def focusInEvent(self, event):
-        scene: EquationScene = self.scene()
+        scene = cast(EquationScene, self.scene())
         scene.setFocusItem(scene.root_expression_container)
         return super().focusInEvent(event)

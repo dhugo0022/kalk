@@ -1,1 +1,3 @@
-# kalkulator
+# kalk
+
+A keyboard-friendly scientific calculator
