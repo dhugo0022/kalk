@@ -843,9 +843,17 @@ class ExpressionContainer(QGraphicsWidget):
         """
         current_caret_index = self._find_current_caret_index()
 
+        """
+        Hiding the item and then showing it later fixes the item flickering when adding it.
+        This bug was seen for the first time on Ubuntu 26.04.1 LTS on wayland
+        """
+        item.hide()
+        
         self._eq_layout.insertItem(current_caret_index, item)
         self._eq_layout.setAlignment(item, Qt.AlignmentFlag.AlignVCenter)
 
+        item.show()
+        
         self._update_last_caret_index()
 
     def keyPressEvent(self, event) -> None:
